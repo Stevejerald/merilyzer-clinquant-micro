@@ -42,7 +42,7 @@ public class DevicesFragment extends ListFragment {
 
     private final ArrayList<ListItem> listItems = new ArrayList<>();
     private ArrayAdapter<ListItem> listAdapter;
-    private int baudRate = 19200;
+    private int baudRate = 9600;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -145,6 +145,11 @@ public class DevicesFragment extends ListFragment {
             args.putInt("device", item.device.getDeviceId());
             args.putInt("port", item.port);
             args.putInt("baud", baudRate);
+            
+            if (getArguments() != null) {
+                args.putAll(getArguments());
+            }
+            
             Fragment fragment = new TerminalFragment();
             fragment.setArguments(args);
             getParentFragmentManager().beginTransaction().replace(R.id.fragment, fragment, "terminal").addToBackStack(null).commit();

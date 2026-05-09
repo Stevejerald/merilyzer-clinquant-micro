@@ -45,11 +45,22 @@ import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 import com.hoho.android.usbserial.util.XonXoffFilter;
 
+import android.widget.Button;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class TerminalFragment extends Fragment implements ServiceConnection, SerialListener {
 
@@ -64,11 +75,86 @@ public class TerminalFragment extends Fragment implements ServiceConnection, Ser
     private TextView receiveText;
     private TextView sendText;
     private ImageButton sendBtn;
+    private Button btnSubmitTest;
     private TextUtil.HexWatcher hexWatcher;
+
+    // LIS Test context
+    private String sampleId;
+    private String testName;
+    private int billItemId;
+    private int testId;
+
+    // Binary frame buffer for Cliniquant Micro (SOF=0xAA, EOF=0xF5)
+    private static final byte SOF = (byte) 0xAA;
+    private static final byte EOF_BYTE = (byte) 0xF5;
+    private final ArrayList<byte[]> frameBuffer = new ArrayList<>();
+    private byte[] rawBuffer = new byte[0];
+    private boolean frameReceived = false;
+
+    private static final String API_BASE = "http://172.16.11.160:7005/api";
+    private final ExecutorService netExecutor = Executors.newSingleThreadExecutor();
+
+    // Cliniquant Micro Biochemistry Analyzer - test codes from bit.md
+    // Index = code byte value. Code 0 = unknown (not in spec).
+    private static final String[] TEST_NAMES = {
+        "UNKNOWN",    // 0
+        "ALP",        // 1
+        "ALT",        // 2
+        "AMY",        // 3
+        "AST",        // 4
+        "CHO",        // 5
+        "CKMB",       // 6
+        "CKNAC",      // 7
+        "GGT",        // 8
+        "GLU",        // 9
+        "LDH",        // 10
+        "TRIG",       // 11
+        "UREA",       // 12
+        "URIC-ACID",  // 13
+        "ALB",        // 14
+        "TBIL",       // 15
+        "CAL-A",      // 16
+        "CAL-O",      // 17
+        "CHL",        // 18
+        "CREAT",      // 19
+        "DBIL",       // 20
+        "HDL",        // 21
+        "PHO",        // 22
+        "TP",         // 23
+        "MICRO PROTEIN", // 24
+        "HBA1C",      // 25
+        "ASO LATEX",  // 26
+        "CRP LATEX",  // 27
+        "RF LATEX",   // 28
+        "D DIMER",    // 29
+        "DYE340",     // 30
+        "DYE505",     // 31
+        "DYE620"      // 32
+    };
+
+    // Unit codes from bit.md
+    private static final String[] UNIT_NAMES = {
+        "g/L",     // 0
+        "ug/dL",   // 1
+        "mmol/L",  // 2
+        "U/L",     // 3
+        "mg/dL",   // 4
+        "umol/L",  // 5
+        "mg/L",    // 6
+        "g/dL",    // 7
+        "nmol/L",  // 8
+        "U/ml",    // 9
+        "ng/ml",   // 10
+        "ug/ml",   // 11
+        "ug%",     // 12
+        "mEq/L",   // 13
+        "%",       // 14
+        ""         // 15 = NULL
+    };
 
     private Connected connected = Connected.False;
     private boolean initialStart = true;
-    private boolean hexEnabled = false;
+    private boolean hexEnabled = true; // Set to true as requested
     private enum SendButtonState {Idle, Busy, Disabled};
 
     private ControlLines controlLines = new ControlLines();
@@ -101,6 +187,11 @@ public class TerminalFragment extends Fragment implements ServiceConnection, Ser
         deviceId = getArguments().getInt("device");
         portNum = getArguments().getInt("port");
         baudRate = getArguments().getInt("baud");
+        
+        sampleId = getArguments().getString("sample_id");
+        testName = getArguments().getString("test_name");
+        billItemId = getArguments().getInt("bill_item_id", -1);
+        testId = getArguments().getInt("test_id", -1);
     }
 
     @Override
@@ -194,6 +285,19 @@ public class TerminalFragment extends Fragment implements ServiceConnection, Ser
         View sendBtn = view.findViewById(R.id.send_btn);
         sendBtn.setOnClickListener(v -> send(sendText.getText().toString()));
         controlLines.onCreateView(view);
+
+        btnSubmitTest = view.findViewById(R.id.btn_submit_test);
+        btnSubmitTest.setEnabled(false); // disabled until a frame arrives
+        btnSubmitTest.setOnClickListener(v -> submitTestData());
+
+        if (sampleId != null && testName != null) {
+            View testInfoContainer = view.findViewById(R.id.test_info_container);
+            TextView textTestInfo = view.findViewById(R.id.text_test_info);
+            testInfoContainer.setVisibility(View.VISIBLE);
+            textTestInfo.setText("🔬 " + testName + "  |  Sample: " + sampleId);
+            status("Waiting for analyzer data (SOF=AA...EOF=F5) at 9600 baud HEX...");
+        }
+
         return view;
     }
 
@@ -397,14 +501,43 @@ public class TerminalFragment extends Fragment implements ServiceConnection, Ser
         for (byte[] data : datas) {
             if (flowControlFilter != null)
                 data = flowControlFilter.filter(data);
+
+            // --- Cliniquant Micro binary frame accumulation ---
+            if (sampleId != null) {
+                byte[] combined = new byte[rawBuffer.length + data.length];
+                System.arraycopy(rawBuffer, 0, combined, 0, rawBuffer.length);
+                System.arraycopy(data, 0, combined, rawBuffer.length, data.length);
+                rawBuffer = combined;
+
+                // Scan for complete frame: SOF=0xAA ... EOF=0xF5
+                int startIdx = -1;
+                for (int i = 0; i < rawBuffer.length; i++) {
+                    if (rawBuffer[i] == SOF) { startIdx = i; break; }
+                }
+                if (startIdx != -1) {
+                    int endIdx = -1;
+                    for (int i = startIdx + 1; i < rawBuffer.length; i++) {
+                        if (rawBuffer[i] == EOF_BYTE) { endIdx = i; break; }
+                    }
+                    if (endIdx != -1) {
+                        byte[] frame = Arrays.copyOfRange(rawBuffer, startIdx, endIdx + 1);
+                        rawBuffer = Arrays.copyOfRange(rawBuffer, endIdx + 1, rawBuffer.length);
+                        frameBuffer.add(frame);
+                        frameReceived = true;
+                        mainLooper.post(() -> {
+                            if (btnSubmitTest != null) btnSubmitTest.setEnabled(true);
+                            status("✅ Frame received! " + frame.length + " bytes. Tap Submit Test Data.");
+                        });
+                    }
+                }
+            }
+
             if (hexEnabled) {
                 spn.append(TextUtil.toHexString(data)).append('\n');
             } else {
                 String msg = new String(data);
                 if (newline.equals(TextUtil.newline_crlf) && msg.length() > 0) {
-                    // don't show CR as ^M if directly before LF
                     msg = msg.replace(TextUtil.newline_crlf, TextUtil.newline_lf);
-                    // special handling if CR and LF come in separate fragments
                     if (pendingNewline && msg.charAt(0) == '\n') {
                         if(spn.length() >= 2) {
                             spn.delete(spn.length() - 2, spn.length());
@@ -420,6 +553,166 @@ public class TerminalFragment extends Fragment implements ServiceConnection, Ser
             }
         }
         receiveText.append(spn);
+    }
+
+    /**
+     * Parse a Cliniquant Micro frame.
+     *
+     * VERIFIED against actual frame: AA 0D 04 30 30 30 30 33 34 00 00 00 00 40 E6 66 66 40 20 00 00 F5
+     *
+     * Frame layout (22 bytes, 0-indexed):
+     *   [0]      0xAA            SOF
+     *   [1]      test code       maps to TEST_NAMES  (e.g. 0x0D=13 → URIC-ACID)
+     *   [2]      unit code       maps to UNIT_NAMES  (e.g. 0x04=4  → mg/dL)
+     *   [3..8]   6 ASCII bytes   Patient ID          (e.g. "000034")
+     *   [9..12]  IEEE 754 float big-endian  Result   (e.g. 00 00 00 00 = 0.0)
+     *   [13..16] IEEE 754 float big-endian  REF-H    (e.g. 40 E6 66 66 = 7.2)
+     *   [17..20] IEEE 754 float big-endian  REF-L    (e.g. 40 20 00 00 = 2.5)
+     *   [21]     0xF5            EOF
+     *
+     * Note: bit.md said ASCII digits but actual frames use IEEE 754 floats.
+     */
+    private ParsedResult parseBinaryFrame(byte[] frame) {
+        if (frame.length < 22) return null;
+
+        int testCode = frame[1] & 0xFF;
+        int unitCode = frame[2] & 0xFF;
+
+        String testNameStr = (testCode < TEST_NAMES.length) ? TEST_NAMES[testCode] : "Test-" + testCode;
+        String unitStr     = (unitCode < UNIT_NAMES.length) ? UNIT_NAMES[unitCode] : "";
+
+        // Patient ID: bytes 3-8, ASCII-encoded
+        String patientId = new String(frame, 3, 6).trim();
+
+        // Result / REF-H / REF-L: IEEE 754 big-endian floats
+        ByteBuffer bb = ByteBuffer.wrap(frame);
+        float resultVal = bb.getFloat(9);
+        float refHigh   = bb.getFloat(13);
+        float refLow    = bb.getFloat(17);
+
+        android.util.Log.d("LIS_PARSER",
+                "Test=" + testNameStr + " Unit=" + unitStr +
+                " Patient=" + patientId +
+                " Result=" + resultVal + " RefH=" + refHigh + " RefL=" + refLow);
+
+        return new ParsedResult(
+                testNameStr,
+                String.format("%.1f", resultVal),
+                unitStr,
+                patientId,
+                String.format("%.1f - %.1f mg/dL", refLow, refHigh)
+        );
+    }
+
+    static class ParsedResult {
+        String paramName, value, unit, patientId, refRange;
+        ParsedResult(String p, String v, String u, String pid, String r) {
+            paramName = p; value = v; unit = u; patientId = pid; refRange = r;
+        }
+    }
+
+    private void submitTestData() {
+        if (frameBuffer.isEmpty()) {
+            Toast.makeText(getActivity(), "No frame received yet. Waiting for analyzer...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        ArrayList<ParsedResult> results = new ArrayList<>();
+        for (byte[] frame : frameBuffer) {
+            ParsedResult r = parseBinaryFrame(frame);
+            if (r != null) results.add(r);
+        }
+
+        if (results.isEmpty()) {
+            Toast.makeText(getActivity(), "Could not parse frames. Check frame format.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        // Show confirmation dialog with parsed values
+        StringBuilder sb = new StringBuilder();
+        sb.append("Final Parsed Report\n");
+        sb.append("---------------------------\n");
+        for (ParsedResult r : results) {
+            sb.append("Test:           ").append(r.paramName).append("\n");
+            sb.append("Unit:           ").append(r.unit).append("\n");
+            sb.append("Patient ID:     ").append(r.patientId).append("\n");
+            sb.append("Result:         ").append(r.value).append("\n");
+            sb.append("Reference Range:").append(r.refRange).append("\n");
+            sb.append("---------------------------\n");
+        }
+        new AlertDialog.Builder(getActivity())
+                .setTitle("📋 LIS Test Report")
+                .setMessage(sb.toString())
+                .setPositiveButton("Submit to Server", (d, w) -> postResults(results))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void postResults(ArrayList<ParsedResult> results) {
+        if (sampleId == null) {
+            Toast.makeText(getActivity(), "No sample context. Go back and select a worklist item.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        netExecutor.execute(() -> {
+            try {
+                android.content.SharedPreferences prefs =
+                        getActivity().getSharedPreferences("LIS_PREFS", Context.MODE_PRIVATE);
+                String token = prefs.getString("token", "");
+
+                JSONArray resultsArr = new JSONArray();
+                for (ParsedResult r : results) {
+                    JSONObject obj = new JSONObject();
+                    obj.put("parameter_name", r.paramName);
+                    obj.put("result_value", r.value);
+                    obj.put("parameter_unit", r.unit);
+                    obj.put("reference_range", r.refRange);
+                    obj.put("flag", "Normal");
+                    resultsArr.put(obj);
+                }
+
+                JSONObject body = new JSONObject();
+                body.put("sample_id", sampleId);
+                body.put("machine_no", "Cliniquant-Micro-01");
+                body.put("bill_item_id", billItemId);
+                body.put("test_id", testId);
+                body.put("test_name", testName);
+                
+                // Use the patient ID from the first result frame if available
+                if (!results.isEmpty()) {
+                    try {
+                        body.put("patient_id", Integer.parseInt(results.get(0).patientId));
+                    } catch (Exception ignored) {}
+                }
+
+                body.put("results", resultsArr);
+
+                URL url = new URL(API_BASE + "/lab/save-test-results");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setDoOutput(true);
+                OutputStream os = conn.getOutputStream();
+                os.write(body.toString().getBytes("UTF-8"));
+                os.close();
+
+                int code = conn.getResponseCode();
+                mainLooper.post(() -> {
+                    if (code == 200 || code == 201) {
+                        Toast.makeText(getActivity(), "✅ Test results submitted!", Toast.LENGTH_LONG).show();
+                        frameBuffer.clear();
+                        frameReceived = false;
+                        if (btnSubmitTest != null) btnSubmitTest.setEnabled(false);
+                        getParentFragmentManager().popBackStack();
+                    } else {
+                        Toast.makeText(getActivity(), "❌ Submit failed: HTTP " + code, Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Exception e) {
+                mainLooper.post(() ->
+                    Toast.makeText(getActivity(), "❌ Network error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
     }
 
     void status(String str) {

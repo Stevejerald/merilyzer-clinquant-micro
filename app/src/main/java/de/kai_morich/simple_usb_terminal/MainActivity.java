@@ -10,6 +10,9 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.FragmentManager;
 
+import android.content.Context;
+import android.content.SharedPreferences;
+
 public class MainActivity extends AppCompatActivity implements FragmentManager.OnBackStackChangedListener {
 
     @Override
@@ -25,10 +28,17 @@ public class MainActivity extends AppCompatActivity implements FragmentManager.O
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         getSupportFragmentManager().addOnBackStackChangedListener(this);
-        if (savedInstanceState == null)
-            getSupportFragmentManager().beginTransaction().add(R.id.fragment, new DevicesFragment(), "devices").commit();
-        else
+        if (savedInstanceState == null) {
+            SharedPreferences prefs = getSharedPreferences("LIS_PREFS", Context.MODE_PRIVATE);
+            String token = prefs.getString("token", null);
+            if (token != null) {
+                getSupportFragmentManager().beginTransaction().add(R.id.fragment, new WorklistFragment(), "worklist").commit();
+            } else {
+                getSupportFragmentManager().beginTransaction().add(R.id.fragment, new LoginFragment(), "login").commit();
+            }
+        } else {
             onBackStackChanged();
+        }
     }
 
     @Override

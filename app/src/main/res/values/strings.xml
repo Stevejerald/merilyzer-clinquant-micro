@@ -1,4 +1,4 @@
 <resources>
-    <string name="app_name">Simple USB Terminal</string>
-    <string name="devices">USB Devices</string>
+    <string name="app_name">LIS Mobile</string>
+    <string name="devices">Select Analyzer</string>
 </resources>

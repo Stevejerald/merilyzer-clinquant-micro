@@ -10,7 +10,7 @@ import com.hoho.android.usbserial.driver.UsbSerialProber;
  * if the App should auto start for these devices, also
  * add IDs to app/src/main/res/xml/usb_device_filter.xml
  */
-class CustomProber {
+public class CustomProber {
 
     static UsbSerialProber getCustomProber() {
         ProbeTable customTable = new ProbeTable();

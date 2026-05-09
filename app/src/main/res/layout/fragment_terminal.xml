@@ -7,6 +7,23 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/test_info_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:background="#111"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/text_test_info"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#FFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/controlLines"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -117,6 +134,14 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             app:srcCompat="@drawable/ic_send_white_24dp" />
+
+        <Button
+            android:id="@+id/btn_submit_test"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:text="Submit Test Data"
+            android:backgroundTint="#4CAF50"
+            android:textColor="#FFFFFF" />
     </LinearLayout>
 
 </LinearLayout>
