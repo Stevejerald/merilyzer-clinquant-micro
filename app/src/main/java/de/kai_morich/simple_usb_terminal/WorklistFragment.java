@@ -13,6 +13,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.ListView;
+import android.widget.ProgressBar;
+import android.widget.ImageView;
+import android.app.AlertDialog;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,15 +41,19 @@ public class WorklistFragment extends ListFragment {
         String patientName;
         String testName;
         String sampleId;
+        String shortId;
         int billItemId;
         int testId;
+        String status;
 
-        public WorklistItem(String patientName, String testName, String sampleId, int billItemId, int testId) {
+        public WorklistItem(String patientName, String testName, String sampleId, String shortId, int billItemId, int testId, String status) {
             this.patientName = patientName;
             this.testName = testName;
             this.sampleId = sampleId;
+            this.shortId = shortId;
             this.billItemId = billItemId;
             this.testId = testId;
+            this.status = status;
         }
     }
 
@@ -69,11 +77,33 @@ public class WorklistFragment extends ListFragment {
 
                 TextView txtPatientName = view.findViewById(R.id.text_patient_name);
                 TextView txtTestName = view.findViewById(R.id.text_test_name);
-                TextView txtSampleId = view.findViewById(R.id.text_sample_id);
+                TextView txtRegNo = view.findViewById(R.id.text_reg_no);
+                TextView txtShortId = view.findViewById(R.id.text_short_id);
+                TextView txtStatus = view.findViewById(R.id.text_status);
 
                 txtPatientName.setText(item.patientName);
                 txtTestName.setText(item.testName);
-                txtSampleId.setText(item.sampleId);
+                txtRegNo.setText(item.sampleId != null && !item.sampleId.equals("null") && !item.sampleId.isEmpty() ? "ID: " + item.sampleId : "Reg: " + item.billItemId);
+                txtShortId.setText(item.shortId != null && !item.shortId.equals("null") && !item.shortId.isEmpty() ? "Short ID: " + item.shortId : "");
+                txtStatus.setText(item.status);
+
+                View btnAction = view.findViewById(R.id.btn_action);
+                if (item.status.equals("Pending")) {
+                    ((TextView)btnAction).setText("Acknowledge");
+                    btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF2563EB));
+                } else {
+                    ((TextView)btnAction).setText("🚀 Run Test");
+                    btnAction.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF059669));
+                }
+
+                final View finalView = view;
+                btnAction.setOnClickListener(v -> {
+                    if (item.status.equals("Pending")) {
+                        handleAcknowledge(item);
+                    } else {
+                        onListItemClick(getListView(), finalView, position, item.billItemId);
+                    }
+                });
 
                 return view;
             }
@@ -110,7 +140,7 @@ public class WorklistFragment extends ListFragment {
     private void fetchWorklist() {
         SharedPreferences prefs = getActivity().getSharedPreferences("LIS_PREFS", Context.MODE_PRIVATE);
         String token = prefs.getString("token", "");
-        String branchId = prefs.getString("branch_id", "1");
+        String branchId = prefs.getString("branch_id", "11");
         String roleLevel = prefs.getString("role_level", "Branch");
 
         executor.execute(() -> {
@@ -135,9 +165,11 @@ public class WorklistFragment extends ListFragment {
                         listItems.add(new WorklistItem(
                                 obj.getString("patient_name"),
                                 obj.getString("test_name"),
-                                obj.getString("sample_id"),
+                                obj.optString("sample_id", ""),
+                                obj.optString("short_id", ""),
                                 obj.getInt("bill_item_id"),
-                                obj.getInt("test_id")));
+                                obj.getInt("test_id"),
+                                obj.optString("status", "Pending")));
                     }
                     handler.post(() -> listAdapter.notifyDataSetChanged());
                 } else {
@@ -150,24 +182,104 @@ public class WorklistFragment extends ListFragment {
                     Toast.makeText(getActivity(), "Network Error. Loading mock data.", Toast.LENGTH_SHORT).show();
                     // Mock data
                     listItems.clear();
-                    listItems.add(new WorklistItem("Jane Smith", "Complete Blood Count", "LAB-20231015-0001", 105, 8));
-                    listItems.add(new WorklistItem("John Doe", "Lipid Profile", "LAB-20231015-0002", 106, 9));
+                    listItems.add(new WorklistItem("Jane Smith", "Complete Blood Count", "LAB-20231015-0001", "S001", 105, 8, "Pending"));
+                    listItems.add(new WorklistItem("John Doe", "Lipid Profile", "LAB-20231015-0002", "S002", 106, 9, "Collected"));
                     listAdapter.notifyDataSetChanged();
                 });
             }
         });
     }
 
+    private void handleAcknowledge(WorklistItem item) {
+        SharedPreferences prefs = getActivity().getSharedPreferences("LIS_PREFS", Context.MODE_PRIVATE);
+        String token = prefs.getString("token", "");
+
+        executor.execute(() -> {
+            try {
+                // 1. Generate Sample ID
+                String dateStr = new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault()).format(new java.util.Date());
+                JSONObject idReq = new JSONObject();
+                idReq.put("date", dateStr);
+                
+                HttpURLConnection idConn = (HttpURLConnection) new URL(API_BASE + "/lab/generate-sample-id").openConnection();
+                idConn.setRequestMethod("POST");
+                idConn.setRequestProperty("Content-Type", "application/json");
+                idConn.setRequestProperty("Authorization", "Bearer " + token);
+                idConn.setDoOutput(true);
+                idConn.getOutputStream().write(idReq.toString().getBytes("UTF-8"));
+
+                if (idConn.getResponseCode() == 200) {
+                    Scanner s = new Scanner(idConn.getInputStream(), "UTF-8");
+                    JSONObject idRes = new JSONObject(s.useDelimiter("\\A").next());
+                    String sampleId = idRes.getString("sampleId");
+                    String shortId = idRes.getString("shortId");
+
+                    // 2. Acknowledge Test
+                    JSONObject ackReq = new JSONObject();
+                    ackReq.put("bill_item_id", item.billItemId);
+                    ackReq.put("sample_id", sampleId);
+                    ackReq.put("short_id", shortId);
+                    ackReq.put("status", "Collected");
+
+                    HttpURLConnection ackConn = (HttpURLConnection) new URL(API_BASE + "/lab/acknowledge-test").openConnection();
+                    ackConn.setRequestMethod("POST");
+                    ackConn.setRequestProperty("Content-Type", "application/json");
+                    ackConn.setRequestProperty("Authorization", "Bearer " + token);
+                    ackConn.setDoOutput(true);
+                    ackConn.getOutputStream().write(ackReq.toString().getBytes("UTF-8"));
+
+                    if (ackConn.getResponseCode() == 200) {
+                        handler.post(() -> {
+                            showBarcodeDialog(item, sampleId, shortId);
+                            fetchWorklist();
+                        });
+                    }
+                }
+            } catch (Exception e) {
+                Log.e("AckError", e.toString());
+                handler.post(() -> Toast.makeText(getActivity(), "Error: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void showBarcodeDialog(WorklistItem item, String sampleId, String shortId) {
+        View view = getLayoutInflater().inflate(R.layout.dialog_barcode, null);
+        TextView tvName = view.findViewById(R.id.tv_label_name);
+        TextView tvId = view.findViewById(R.id.tv_label_id);
+        ImageView ivBarcode = view.findViewById(R.id.iv_barcode);
+
+        tvName.setText(item.patientName);
+        tvId.setText("ID: " + shortId);
+        
+        try {
+            ivBarcode.setImageBitmap(BarcodeHelper.generateBarcode(sampleId, 600, 200));
+        } catch (Exception e) {
+            Log.e("BarcodeError", e.toString());
+        }
+
+        new AlertDialog.Builder(getContext())
+            .setTitle("Sample Label Generated")
+            .setView(view)
+            .setPositiveButton("Done", null)
+            .show();
+    }
+
     @Override
     public void onListItemClick(@NonNull ListView l, @NonNull View v, int position, long id) {
         WorklistItem item = listItems.get(position);
+        if (item.status.equals("Pending")) {
+            handleAcknowledge(item);
+            return;
+        }
+        
         Bundle args = new Bundle();
         args.putString("sample_id", item.sampleId);
+        args.putString("short_id", item.shortId);
         args.putInt("bill_item_id", item.billItemId);
         args.putInt("test_id", item.testId);
         args.putString("test_name", item.testName);
         args.putString("patient_name", item.patientName);
-        args.putInt("baud", 9600); // Default for Cliniquant Micro
+        args.putInt("baud", 9600); 
 
         Fragment fragment = new TestExecutionFragment();
         fragment.setArguments(args);

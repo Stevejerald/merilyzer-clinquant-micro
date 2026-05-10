@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -30,6 +31,7 @@ public class LoginFragment extends Fragment {
 
     private EditText editEmail, editPassword;
     private Button btnLogin;
+    private ProgressBar progressBar;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final String API_BASE = "http://172.16.11.160:7005/api";
@@ -42,6 +44,7 @@ public class LoginFragment extends Fragment {
         editEmail = view.findViewById(R.id.edit_email);
         editPassword = view.findViewById(R.id.edit_password);
         btnLogin = view.findViewById(R.id.btn_login);
+        progressBar = view.findViewById(R.id.progress_bar);
 
         // Pre-fill for convenience
         editEmail.setText("technician@example.com");
@@ -62,6 +65,7 @@ public class LoginFragment extends Fragment {
         }
 
         btnLogin.setEnabled(false);
+        if (progressBar != null) progressBar.setVisibility(View.VISIBLE);
 
         executor.execute(() -> {
             try {
@@ -100,8 +104,11 @@ public class LoginFragment extends Fragment {
 
                     handler.post(() -> {
                         Toast.makeText(getActivity(), "Login Successful", Toast.LENGTH_SHORT).show();
+                        if (getActivity() instanceof MainActivity) {
+                            ((MainActivity) getActivity()).showAuthenticatedUI();
+                        }
                         getParentFragmentManager().beginTransaction()
-                                .replace(R.id.fragment, new WorklistFragment(), "worklist")
+                                .replace(R.id.fragment, new DashboardFragment(), "dashboard")
                                 .commit();
                     });
                 } else {
@@ -117,15 +124,21 @@ public class LoginFragment extends Fragment {
                     SharedPreferences prefs = getActivity().getSharedPreferences("LIS_PREFS", Context.MODE_PRIVATE);
                     prefs.edit()
                             .putString("token", "dummy_token")
-                            .putString("branch_id", "1")
+                            .putString("branch_id", "11")
                             .putString("role_level", "Branch")
                             .apply();
+                    if (getActivity() instanceof MainActivity) {
+                        ((MainActivity) getActivity()).showAuthenticatedUI();
+                    }
                     getParentFragmentManager().beginTransaction()
-                            .replace(R.id.fragment, new WorklistFragment(), "worklist")
+                            .replace(R.id.fragment, new DashboardFragment(), "dashboard")
                             .commit();
                 });
             } finally {
-                handler.post(() -> btnLogin.setEnabled(true));
+                handler.post(() -> {
+                    btnLogin.setEnabled(true);
+                    if (progressBar != null) progressBar.setVisibility(View.GONE);
+                });
             }
         });
     }

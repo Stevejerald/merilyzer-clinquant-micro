@@ -1,10 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#d84315</color>
-    <color name="colorPrimaryDark">#bf360c</color>
-    <color name="colorAccent">#ff6e40</color>
+    <!-- Meril LIS Professional Palette -->
+    <color name="navyDeep">#0A1628</color>
+    <color name="navyMid">#0D2144</color>
+    <color name="royalBlue">#1A4B9C</color>
+    <color name="accentBlue">#2D7DD2</color>
+    <color name="skyBlue">#5BA4E6</color>
+    <color name="iceBlue">#E8F2FC</color>
+    <color name="white">#FFFFFF</color>
+    <color name="offWhite">#F5F8FD</color>
+    <color name="border">#C8DCF5</color>
+    <color name="inputBg">#FAFCFF</color>
+    <color name="labelGray">#4A6080</color>
+    <color name="errorRed">#D94F4F</color>
+    <color name="successGreen">#2E9E6B</color>
+    <color name="warningOrange">#F59E0B</color>
+    <color name="dangerRed">#EF4444</color>
+    <color name="mutedText">#7A95B5</color>
 
-    <color name="colorRecieveText">#00FF00</color>
-    <color name="colorSendText">#82CAFF</color>
-    <color name="colorStatusText">#FFDB58</color>
+    <!-- Legacy / Functional Colors -->
+    <color name="colorPrimary">#1A4B9C</color>
+    <color name="colorPrimaryDark">#0A1628</color>
+    <color name="colorAccent">#2D7DD2</color>
+
+    <color name="colorRecieveText">#2E9E6B</color>
+    <color name="colorSendText">#2D7DD2</color>
+    <color name="colorStatusText">#7A95B5</color>
 </resources>

@@ -12,6 +12,17 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.util.Scanner;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
@@ -53,6 +64,13 @@ public class SerialService extends Service implements SerialListener {
     private SerialSocket socket;
     private SerialListener listener;
     private boolean connected;
+    
+    // Background Matching Context
+    private byte[] backgroundBuffer = new byte[0];
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private static final String API_BASE = "http://172.16.11.160:7005/api";
+    private static final byte SOF = (byte) 0xAA;
+    private static final byte EOF_BYTE = (byte) 0xF5;
 
     /**
      * Lifecylce
@@ -257,6 +275,7 @@ public class SerialService extends Service implements SerialListener {
                                 listener.onSerialRead(datas);
                             } else {
                                 queue1.add(new QueueItem(QueueType.Read, datas));
+                                processBackgroundData(datas);
                             }
                         });
                     }
@@ -264,9 +283,112 @@ public class SerialService extends Service implements SerialListener {
                     if(queue2.isEmpty() || queue2.getLast().type != QueueType.Read)
                         queue2.add(new QueueItem(QueueType.Read));
                     queue2.getLast().add(data);
+                    
+                    ArrayDeque<byte[]> backgroundQueue = new ArrayDeque<>();
+                    backgroundQueue.add(data);
+                    processBackgroundData(backgroundQueue);
                 }
             }
         }
+    }
+
+    private void processBackgroundData(ArrayDeque<byte[]> datas) {
+        for (byte[] data : datas) {
+            byte[] combined = new byte[backgroundBuffer.length + data.length];
+            System.arraycopy(backgroundBuffer, 0, combined, 0, backgroundBuffer.length);
+            System.arraycopy(data, 0, combined, backgroundBuffer.length, data.length);
+            backgroundBuffer = combined;
+        }
+
+        int startIdx = -1;
+        for (int i = 0; i < backgroundBuffer.length; i++) {
+            if (backgroundBuffer[i] == SOF) {
+                startIdx = i;
+                break;
+            }
+        }
+
+        if (startIdx != -1) {
+            int endIdx = -1;
+            for (int i = startIdx + 1; i < backgroundBuffer.length; i++) {
+                if (backgroundBuffer[i] == EOF_BYTE) {
+                    endIdx = i;
+                    break;
+                }
+            }
+
+            if (endIdx != -1) {
+                byte[] frame = java.util.Arrays.copyOfRange(backgroundBuffer, startIdx, endIdx + 1);
+                backgroundBuffer = java.util.Arrays.copyOfRange(backgroundBuffer, endIdx + 1, backgroundBuffer.length);
+                matchAndSyncFrame(frame);
+            }
+        }
+        
+        if (backgroundBuffer.length > 4096) backgroundBuffer = new byte[0];
+    }
+
+    private void matchAndSyncFrame(byte[] frame) {
+        if (frame.length < 22) return;
+        String machineSampleId = new String(frame, 3, 6).trim();
+        if (machineSampleId.isEmpty() || machineSampleId.equals("000000")) return;
+
+        Log.d("SerialService", "Background Match Detected ID: " + machineSampleId);
+
+        executor.execute(() -> {
+            try {
+                android.content.SharedPreferences prefs = getSharedPreferences("LIS_PREFS", Context.MODE_PRIVATE);
+                String token = prefs.getString("token", "");
+
+                // 1. Find Worklist Entry
+                URL wlUrl = new URL(API_BASE + "/lab/worklist-by-id/" + machineSampleId);
+                HttpURLConnection wlConn = (HttpURLConnection) wlUrl.openConnection();
+                wlConn.setRequestProperty("Authorization", "Bearer " + token);
+                
+                if (wlConn.getResponseCode() == 200) {
+                    Scanner s = new Scanner(wlConn.getInputStream(), "UTF-8");
+                    JSONObject wlRes = new JSONObject(s.useDelimiter("\\A").next());
+                    if (!wlRes.optBoolean("success") || !wlRes.has("test")) return;
+                    JSONObject test = wlRes.getJSONObject("test");
+
+                    // 2. Parse Frame
+                    int testCode = frame[1] & 0xFF;
+                    int unitCode = frame[2] & 0xFF;
+                    float val = ByteBuffer.wrap(frame).getFloat(9);
+                    
+                    String[] TEST_NAMES = { "UNKNOWN", "ALP", "ALT", "AMY", "AST", "CHO", "CKMB", "CKNAC", "GGT", "GLU", "LDH", "TRIG", "UREA", "URIC-ACID", "ALB", "TBIL", "CAL-A", "CAL-O", "CHL", "CREAT", "DBIL", "HDL", "PHO", "TP", "MICRO PROTEIN", "HBA1C", "ASO LATEX", "CRP LATEX", "RF LATEX", "D DIMER", "DYE340", "DYE505", "DYE620" };
+                    String pName = (testCode < TEST_NAMES.length) ? TEST_NAMES[testCode] : "Test-" + testCode;
+
+                    // 3. Sync Results
+                    JSONArray arr = new JSONArray();
+                    JSONObject o = new JSONObject();
+                    o.put("parameter_name", pName);
+                    o.put("result_value", String.format("%.1f", val));
+                    o.put("flag", "Normal");
+                    arr.put(o);
+
+                    JSONObject body = new JSONObject();
+                    body.put("sample_id", test.getString("sample_id"));
+                    body.put("bill_item_id", test.getInt("bill_item_id"));
+                    body.put("test_id", test.getInt("test_id"));
+                    body.put("machine_no", "Cliniquant-Micro-Mobile");
+                    body.put("results", arr);
+                    body.put("status", "Test Done");
+
+                    HttpURLConnection syncConn = (HttpURLConnection) new URL(API_BASE + "/lab/save-test-results").openConnection();
+                    syncConn.setRequestMethod("POST");
+                    syncConn.setRequestProperty("Content-Type", "application/json");
+                    syncConn.setRequestProperty("Authorization", "Bearer " + token);
+                    syncConn.setDoOutput(true);
+                    syncConn.getOutputStream().write(body.toString().getBytes("UTF-8"));
+                    
+                    if (syncConn.getResponseCode() == 200) {
+                        Log.d("SerialService", "Background Sync Success for " + machineSampleId);
+                    }
+                }
+            } catch (Exception e) {
+                Log.e("BackgroundSync", e.toString());
+            }
+        });
     }
 
     public void onSerialIoError(Exception e) {

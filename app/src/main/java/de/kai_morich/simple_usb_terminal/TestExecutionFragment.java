@@ -58,6 +58,7 @@ public class TestExecutionFragment extends Fragment implements SerialListener {
     private String sampleId, testName, patientName;
     private int billItemId, testId;
     private boolean isSubmitted = false;
+    private boolean isHL7 = false;
 
     // UI Components
     private TextView tvStatus, tvTestName, tvSampleId, tvPatientName, tvPreviewValue, tvPreviewLabel;
@@ -98,7 +99,6 @@ public class TestExecutionFragment extends Fragment implements SerialListener {
         tvTestName = view.findViewById(R.id.tv_test_name);
         tvSampleId = view.findViewById(R.id.tv_sample_id);
         tvPatientName = view.findViewById(R.id.tv_patient_name);
-        TextView tvTestIdDisplay = view.findViewById(R.id.tv_test_id); // New field
 
         progress = view.findViewById(R.id.status_progress);
         successIcon = view.findViewById(R.id.status_success_icon);
@@ -110,7 +110,6 @@ public class TestExecutionFragment extends Fragment implements SerialListener {
         tvTestName.setText(testName);
         tvSampleId.setText(sampleId);
         tvPatientName.setText(patientName);
-        if(tvTestIdDisplay != null) tvTestIdDisplay.setText("TEST ID: " + testId);
 
         btnSubmit.setOnClickListener(v -> postResults());
         btnCancel.setOnClickListener(v -> getParentFragmentManager().popBackStack());
@@ -163,7 +162,24 @@ public class TestExecutionFragment extends Fragment implements SerialListener {
 
             UsbSerialPort port = targetDriver.getPorts().get(0);
             port.open(connection);
-            port.setParameters(baudRate, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE);
+            
+            int dataBits = 8;
+            int parity = UsbSerialPort.PARITY_NONE;
+            int baud = baudRate;
+
+            // Intelligent Protocol Selection (Matching LIS-Agent logic)
+            if (testName.toLowerCase().contains("celquant") || baudRate == 115200) {
+                isHL7 = true;
+                baud = 115200;
+                dataBits = 7;
+                parity = UsbSerialPort.PARITY_EVEN;
+                tvStatus.setText("Connected (CelQuant HL7 - 7E1)");
+            } else {
+                isHL7 = false;
+                tvStatus.setText("Connected (Standard Binary - 8N1)");
+            }
+
+            port.setParameters(baud, dataBits, UsbSerialPort.STOPBITS_1, parity);
 
             SerialSocket socket = new SerialSocket(getActivity().getApplicationContext(), connection, port);
             service.connect(socket);
@@ -195,6 +211,14 @@ public class TestExecutionFragment extends Fragment implements SerialListener {
         System.arraycopy(data, 0, combined, rawBuffer.length, data.length);
         rawBuffer = combined;
 
+        if (isHL7) {
+            processHL7Framing();
+        } else {
+            processBinaryFraming();
+        }
+    }
+
+    private void processBinaryFraming() {
         int startIdx = -1;
         for (int i = 0; i < rawBuffer.length; i++) { if (rawBuffer[i] == SOF) { startIdx = i; break; } }
         
@@ -210,6 +234,23 @@ public class TestExecutionFragment extends Fragment implements SerialListener {
                     parsedResults.add(result);
                     mainLooper.post(() -> showResult(result));
                 }
+            }
+        }
+    }
+
+    private void processHL7Framing() {
+        String raw = new String(rawBuffer);
+        int start = raw.indexOf("\u000b"); // \x0B
+        int end = raw.indexOf("\u001c\r"); // \x1C\x0D
+
+        if (start != -1 && end != -1 && end > start) {
+            String msg = raw.substring(start + 1, end);
+            rawBuffer = raw.substring(end + 2).getBytes();
+            
+            List<ParsedResult> results = parseHL7(msg);
+            for (ParsedResult r : results) {
+                parsedResults.add(r);
+                mainLooper.post(() -> showResult(r));
             }
         }
     }
@@ -258,6 +299,38 @@ public class TestExecutionFragment extends Fragment implements SerialListener {
         resultsList.addView(row);
         
         btnSubmit.setEnabled(true);
+    }
+
+    private List<ParsedResult> parseHL7(String msg) {
+        List<ParsedResult> results = new ArrayList<>();
+        String[] lines = msg.split("[\\r\\n]+");
+        
+        for (String line : lines) {
+            if (line.startsWith("OBX|")) {
+                String[] f = line.split("\\|");
+                if (f.length < 6) continue;
+                
+                String idField = f[3];
+                String value = f[5];
+                String unit = f.length > 6 ? f[6] : "";
+                String refRange = f.length > 7 ? f[7] : "";
+                
+                String[] idParts = idField.split("\\^");
+                String label = idParts.length > 1 ? idParts[1] : idParts[0];
+                
+                // Map common CBC labels (matching LIS-Agent LABEL_MAP)
+                String paramName = label.toUpperCase().replaceAll("\\s+", "");
+                if (paramName.equals("LYM#")) paramName = "Lymph#";
+                if (paramName.equals("LYM%")) paramName = "Lymph%";
+                if (paramName.equals("HB")) paramName = "HGB";
+                
+                try {
+                    Double.parseDouble(value); // Validate numeric
+                    results.add(new ParsedResult(paramName, value, unit, "", refRange));
+                } catch (Exception ignored) {}
+            }
+        }
+        return results;
     }
 
     private ParsedResult parseFrame(byte[] frame) {

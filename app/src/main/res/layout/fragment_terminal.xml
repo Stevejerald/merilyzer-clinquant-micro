@@ -1,148 +1,141 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/navyDeep"
     android:orientation="vertical">
 
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="50dp"
+        android:background="@color/navyDeep" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="16dp"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:text="USB RAW CONSOLE"
+            android:textColor="@color/skyBlue"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.1" />
+
+        <TextView
+            android:id="@+id/btn_clear"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="CLEAR LOGS"
+            android:textColor="@color/accentBlue"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Test Information Overlay -->
     <LinearLayout
         android:id="@+id/test_info_container"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="8dp"
-        android:background="#111"
+        android:background="@color/navyMid"
+        android:padding="12dp"
         android:visibility="gone">
         <TextView
             android:id="@+id/text_test_info"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="#FFF"
-            android:textSize="16sp"
+            android:textColor="@color/white"
+            android:textSize="12sp"
             android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/controlLines"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:visibility="gone">
-
-        <ToggleButton
-            android:id="@+id/controlLineRts"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="48sp"
-            android:textOff="RTS"
-            android:textOn="RTS" />
-
-        <ToggleButton
-            android:id="@+id/controlLineCts"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="48sp"
-            android:clickable="false"
-            android:textColor="@android:color/secondary_text_dark"
-            android:textOff="CTS"
-            android:textOn="CTS" />
-
-        <View
-            android:layout_height="match_parent"
-            android:layout_width="6dp" />
-
-        <ToggleButton
-            android:id="@+id/controlLineDtr"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="48sp"
-            android:textOff="DTR"
-            android:textOn="DTR" />
-
-        <ToggleButton
-            android:id="@+id/controlLineDsr"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:clickable="false"
-            android:minWidth="48sp"
-            android:textColor="@android:color/secondary_text_dark"
-            android:textOff="DSR"
-            android:textOn="DSR" />
-
-        <View
-            android:layout_height="match_parent"
-            android:layout_width="6dp" />
-
-        <ToggleButton
-            android:id="@+id/controlLineCd"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:clickable="false"
-            android:minWidth="48sp"
-            android:textColor="@android:color/secondary_text_dark"
-            android:textOff="CD"
-            android:textOn="CD" />
-
-        <ToggleButton
-            android:id="@+id/controlLineRi"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="48sp"
-            android:clickable="false"
-            android:textColor="@android:color/secondary_text_dark"
-            android:textOff="RI"
-            android:textOn="RI" />
-
+        <Button
+            android:id="@+id/btn_submit_test"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="SUBMIT TEST DATA"
+            android:backgroundTint="@color/successGreen"
+            android:textColor="@color/white"
+            style="@style/Widget.MaterialComponents.Button" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
-        android:background="?android:attr/listDivider"
-        android:layout_height="2dp" />
+        android:layout_height="1dp"
+        android:background="?android:attr/dividerVertical"
+        android:backgroundTint="#1A2E4C" />
 
-    <TextView
-        android:id="@+id/receive_text"
+    <ScrollView
+        android:id="@+id/receive_scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:freezesText="true"
-        android:gravity="bottom"
-        android:scrollbars="vertical"
-        android:textAppearance="@style/TextAppearance.AppCompat.Medium" />
+        android:padding="16dp">
+
+        <TextView
+            android:id="@+id/receive_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text=""
+            android:textColor="@color/white"
+            android:textSize="12sp" />
+    </ScrollView>
+
+    <!-- Control Lines View -->
+    <LinearLayout
+        android:id="@+id/controlLines"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        android:background="@color/navyMid"
+        android:padding="4dp">
+        <ToggleButton android:id="@+id/controlLineRts" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:textOn="RTS" android:textOff="RTS" android:textSize="9sp" />
+        <ToggleButton android:id="@+id/controlLineCts" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:textOn="CTS" android:textOff="CTS" android:textSize="9sp" android:clickable="false" />
+        <ToggleButton android:id="@+id/controlLineDtr" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:textOn="DTR" android:textOff="DTR" android:textSize="9sp" />
+        <ToggleButton android:id="@+id/controlLineDsr" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:textOn="DSR" android:textOff="DSR" android:textSize="9sp" android:clickable="false" />
+        <ToggleButton android:id="@+id/controlLineCd"  android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:textOn="CD"  android:textOff="CD"  android:textSize="9sp" android:clickable="false" />
+        <ToggleButton android:id="@+id/controlLineRi"  android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:textOn="RI"  android:textOff="RI"  android:textSize="9sp" android:clickable="false" />
+    </LinearLayout>
 
     <View
         android:layout_width="match_parent"
-        android:background="?android:attr/listDivider"
-        android:layout_height="2dp" />
+        android:layout_height="1dp"
+        android:background="#1A2E4C" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:padding="12dp"
+        android:background="@color/navyMid">
 
         <EditText
             android:id="@+id/send_text"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:inputType="text|textNoSuggestions"
-            android:singleLine="true" />
+            android:background="@android:color/transparent"
+            android:hint="Send command to analyzer..."
+            android:textColor="@color/white"
+            android:textColorHint="#4A6080"
+            android:textSize="14sp"
+            android:paddingHorizontal="8dp" />
 
         <ImageButton
             android:id="@+id/send_btn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            app:srcCompat="@drawable/ic_send_white_24dp" />
-
-        <Button
-            android:id="@+id/btn_submit_test"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:text="Submit Test Data"
-            android:backgroundTint="#4CAF50"
-            android:textColor="#FFFFFF" />
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_send_white_24dp"
+            app:tint="@color/accentBlue" />
     </LinearLayout>
 
 </LinearLayout>
-
